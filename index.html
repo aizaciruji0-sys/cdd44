@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en" class=""><head><script>window.livecodes = window.livecodes || {};</script><title>Untitled Project</title><meta name="title" content="Untitled Project"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="./style.css"><script src="https://cdn.jsdelivr.net/npm/es-module-shims@1.10.0/dist/es-module-shims.js" async=""></script><script type="importmap">{
+  "imports": {}
+}</script></head><body><!-- index.html | LIGHT WAR ABSOLUTE v6 | OODA-L99 · AXIOM-VOID · ATOMIC-LEAN -->
+
+
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000">
+<title>LIGHT WAR ABSOLUTE v6</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font:14px Arial,sans-serif;touch-action:none}
+@media(prefers-color-scheme:light){body{background:#111;color:#fff}}
+#camera,#game{position:absolute;inset:0;width:100%;height:100%}
+#camera{object-fit:cover;background:#050505}
+#game{pointer-events:none}
+#hud{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}
+#top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;padding:calc(env(safe-area-inset-top) + 6px) 12px 6px;background:#000a;font-size:12px}
+#bottom{display:flex;justify-content:center;align-items:center;gap:12px;padding:12px 12px calc(env(safe-area-inset-bottom) + 12px)}
+button{pointer-events:auto;background:#111d;color:#fff;border:1px solid #fff;padding:12px 16px;font-weight:bold;font-size:13px;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+#fire{background:#a00d;border-color:#f55;border-radius:50%;width:84px;height:84px;padding:0;font-size:13px}
+#start{position:absolute;inset:0;background:#000e;display:grid;place-content:center;text-align:center;gap:12px;padding:24px;z-index:10}
+#start[hidden]{display:none}
+#start button{font-size:16px;padding:14px 22px}
+#message{position:absolute;top:42%;left:0;right:0;text-align:center;text-shadow:0 2px 5px #000;font-weight:bold;font-size:15px;padding:0 12px}
+#cross{position:absolute;left:50%;top:50%;width:24px;height:24px;transform:translate(-50%,-50%)}
+#cross:before,#cross:after{content:"";position:absolute;background:#0f0}
+#cross:before{width:24px;height:2px;top:11px;left:0}
+#cross:after{height:24px;width:2px;left:11px;top:0}
+#gameover{position:absolute;inset:0;background:#000d;display:grid;place-content:center;text-align:center;gap:12px;padding:24px;z-index:11}
+#gameover[hidden]{display:none}
+</style>
+
+
+<video id="camera" autoplay="" muted="" playsinline=""></video>
+<canvas id="game"></canvas>
+
+<div id="hud">
+ <div id="top">
+  <span>LW v6</span>
+  <span>SKOR: <b id="score">0</b></span>
+  <span>HI: <b id="hi">0</b></span>
+  <span>HP: <b id="hp">100</b></span>
+  <span>AMMO: <b id="ammo">12</b>/12</span>
+  <span>WAVE: <b id="wave">1</b></span>
+  <span>MODE: <b id="mode">-</b></span>
+ </div>
+ <div id="cross"></div>
+ <div id="message" aria-live="polite"></div>
+ <div id="bottom">
+  <button type="button" data-action="reload">RELOAD</button>
+  <button type="button" id="fire" data-action="fire">TEMBAK</button>
+  <button type="button" data-action="recenter">CENTER</button>
+  <button type="button" data-action="pause" id="pauseBtn">PAUSE</button>
+ </div>
+</div>
+
+<div id="start">
+ <h2>LIGHT WAR ABSOLUTE v6</h2>
+ <p>MARKERLESS CAMERA GAME</p>
+ <p>Kamera + sensor gerak (fallback sentuh/mouse).</p>
+ <button type="button" data-action="start">MULAI GAME</button>
+ <small>Izinkan kamera/sensor jika tersedia. Mode sentuh aktif otomatis bila sensor tidak ada.</small>
+</div>
+
+<div id="gameover" hidden="">
+ <h2>GAME OVER</h2>
+ <p>Skor Akhir: <b id="finalScore">0</b> | Rekor: <b id="finalHi">0</b></p>
+ <p>Wave Tercapai: <b id="finalWave">1</b></p>
+ <button type="button" data-action="restart">MAIN LAGI</button>
+</div>
+
+<script>
+'use strict';
+
+const $=id=>document.getElementById(id);
+const video=$('camera');
+const canvas=$('game');
+const ctx=canvas.getContext('2d');
+const MAX_AMMO=12;
+const STORE_KEY='lw_v6_hi';
+const memStore=new Map();
+
+function readHi(){
+ try{
+  const v=localStorage.getItem(STORE_KEY);
+  if(v!==null)return Math.max(0,parseInt(v,10)||0);
+ }catch(_){}
+ try{
+  const v=sessionStorage.getItem(STORE_KEY);
+  if(v!==null)return Math.max(0,parseInt(v,10)||0);
+ }catch(_){}
+ return memStore.get(STORE_KEY)||0;
+}
+
+function writeHi(val){
+ const safe=Math.max(0,Math.floor(val));
+ memStore.set(STORE_KEY,safe);
+ try{localStorage.setItem(STORE_KEY,String(safe));}catch(_){}
+ try{sessionStorage.setItem(STORE_KEY,String(safe));}catch(_){}
+}
+
+const state={
+ running:false,starting:false,paused:false,over:false,
+ stream:null,raf:0,msgTimer:0,lastFrame:0,
+ score:0,hi:readHi(),hp:100,ammo:MAX_AMMO,wave:1,kills:0,
+ yaw:0,pitch:0,lastYaw:null,lastPitch:null,
+ sensorOk:false,cameraOk:false,
+ dragActive:false,dragX:0,dragY:0,
+ targets:[],lastSpawn:0,nextId:1,
+ recoil:0,hitFlash:0,damageFlash:0,reloading:false,reloadTimer:0
+};
+
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+const random=(min,max)=>Math.random()*(max-min)+min;
+const now=()=>performance.now();
+
+function normalizeAngle(value){
+ let a=value;
+ while(a>Math.PI)a-=Math.PI*2;
+ while(a<-Math.PI)a+=Math.PI*2;
+ return a;
+}
+
+function resize(){
+ const dpr=Math.min(window.devicePixelRatio||1,2);
+ canvas.width=Math.round(innerWidth*dpr);
+ canvas.height=Math.round(innerHeight*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+function updateHUD(){
+ $('score').textContent=String(state.score);
+ $('hi').textContent=String(state.hi);
+ $('hp').textContent=String(Math.max(0,state.hp));
+ $('ammo').textContent=String(state.ammo);
+ $('wave').textContent=String(state.wave);
+ const m=state.sensorOk?'GYRO':'TOUCH';
+ const c=state.cameraOk?'CAM':'SIM';
+ $('mode').textContent=m+'/'+c;
+}
+
+function say(value,ms=1400){
+ $('message').textContent=value;
+ if(state.msgTimer){clearTimeout(state.msgTimer);state.msgTimer=0;}
+ if(ms>0&&value){
+  state.msgTimer=setTimeout(()=>{
+   $('message').textContent='';
+   state.msgTimer=0;
+  },ms);
+ }
+}
+
+function orientation(event){
+ if(event.alpha===null||event.beta===null)return;
+ if(!state.sensorOk){state.sensorOk=true;updateHUD();}
+ const yaw=event.alpha*Math.PI/180;
+ const pitch=event.beta*Math.PI/180;
+ if(state.lastYaw===null){
+  state.lastYaw=yaw;
+  state.lastPitch=pitch;
+  return;
+ }
+ const deltaYaw=normalizeAngle(yaw-state.lastYaw);
+ const deltaPitch=normalizeAngle(pitch-state.lastPitch);
+ state.yaw+=deltaYaw;
+ state.pitch=clamp(state.pitch+deltaPitch,-1.2,1.2);
+ state.lastYaw=yaw;
+ state.lastPitch=pitch;
+}
+
+async function enableMotion(){
+ state.sensorOk=false;
+ state.lastYaw=null;
+ state.lastPitch=null;
+ if(!('DeviceOrientationEvent' in window))return false;
+ try{
+  if(typeof DeviceOrientationEvent.requestPermission==='function'){
+   const permission=await DeviceOrientationEvent.requestPermission();
+   if(permission!=='granted')return false;
+  }
+  window.addEventListener('deviceorientation',orientation);
+  return true;
+ }catch(_){
+  return false;
+ }
+}
+
+async function enableCamera(){
+ state.cameraOk=false;
+ if(!navigator.mediaDevices?.getUserMedia)return false;
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({
+   audio:false,
+   video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}
+  });
+  state.stream=stream;
+  video.srcObject=stream;
+  await video.play();
+  state.cameraOk=true;
+  return true;
+ }catch(_){
+  if(state.stream){
+   state.stream.getTracks().forEach(t=>t.stop());
+   state.stream=null;
+  }
+  video.srcObject=null;
+  return false;
+ }
+}
+
+function cleanupTimers(){
+ if(state.raf){cancelAnimationFrame(state.raf);state.raf=0;}
+ if(state.msgTimer){clearTimeout(state.msgTimer);state.msgTimer=0;}
+ if(state.reloadTimer){clearTimeout(state.reloadTimer);state.reloadTimer=0;}
+ state.reloading=false;
+}
+
+function cleanup(){
+ cleanupTimers();
+ window.removeEventListener('deviceorientation',orientation);
+ if(state.stream){
+  state.stream.getTracks().forEach(t=>t.stop());
+  state.stream=null;
+ }
+ video.pause();
+ video.srcObject=null;
+ state.running=false;
+ state.paused=false;
+ state.cameraOk=false;
+ state.sensorOk=false;
+}
+
+function spawnTarget(){
+ const life=Math.max(4500,12000-state.wave*700);
+ const speed=0.05+Math.min(0.28,state.wave*0.03);
+ state.targets.push({
+  id:state.nextId++,
+  angle:state.yaw+random(-.75,.75),
+  height:clamp(state.pitch+random(-.45,.45),-0.85,0.85),
+  distance:random(5,12),
+  size:random(28,46),
+  drift:(Math.random()<0.5?-1:1)*speed,
+  born:now(),
+  life:life
+ });
+}
+
+function project(target){
+ const dx=normalizeAngle(target.angle-state.yaw);
+ const dy=target.height-state.pitch;
+ const focal=Math.min(innerWidth,innerHeight)*.85;
+ const visible=Math.abs(dx)<1.15&&Math.abs(dy)<0.95;
+ return{
+  x:innerWidth/2+Math.tan(dx)*focal,
+  y:innerHeight/2-Math.tan(dy)*focal,
+  size:target.size*clamp(8/target.distance,.35,1.5),
+  visible:visible
+ };
+}
+
+function drawTarget(target,time){
+ const p=project(target);
+ if(!p.visible)return;
+ const size=p.size;
+ const ratio=clamp(1-(time-target.born)/target.life,0,1);
+ ctx.save();
+ ctx.translate(p.x,p.y);
+ ctx.strokeStyle=ratio<0.3?'#ff0':'#f33';
+ ctx.lineWidth=3;
+ ctx.beginPath();
+ ctx.arc(0,0,size*.48,0,Math.PI*2);
+ ctx.moveTo(-size*.7,0);
+ ctx.lineTo(size*.7,0);
+ ctx.moveTo(0,-size*.7);
+ ctx.lineTo(0,size*.7);
+ ctx.stroke();
+ ctx.fillStyle='#222';
+ ctx.fillRect(-size*.5,-size*.78,size,5);
+ ctx.fillStyle=ratio<0.3?'#f80':'#0f0';
+ ctx.fillRect(-size*.5,-size*.78,size*ratio,5);
+ ctx.fillStyle='#fff';
+ ctx.font='bold 11px Arial';
+ ctx.textAlign='center';
+ ctx.fillText('TARGET',0,-size*.88);
+ ctx.restore();
+}
+
+function triggerGameOver(){
+ state.running=false;
+ state.over=true;
+ state.paused=false;
+ cleanupTimers();
+ if(state.score>state.hi){
+  state.hi=state.score;
+  writeHi(state.hi);
+ }
+ $('finalScore').textContent=String(state.score);
+ $('finalHi').textContent=String(state.hi);
+ $('finalWave').textContent=String(state.wave);
+ $('gameover').hidden=false;
+ updateHUD();
+}
+
+function applyDamage(dmg){
+ state.hp=Math.max(0,state.hp-dmg);
+ state.damageFlash=1;
+ updateHUD();
+ if(state.hp<=0){
+  triggerGameOver();
+ }else{
+  say('-'+dmg+' HP (TARGET LOLOS)',900);
+ }
+}
+
+function render(time){
+ if(!state.running||state.paused||state.over)return;
+ const dt=state.lastFrame?Math.min(0.1,(time-state.lastFrame)/1000):0.016;
+ state.lastFrame=time;
+
+ const spawnInterval=Math.max(700,1900-state.wave*120);
+ const maxTargets=Math.min(8,4+Math.floor(state.wave/2));
+ if(time-state.lastSpawn>=spawnInterval&&state.targets.length<maxTargets){
+  spawnTarget();
+  state.lastSpawn=time;
+ }
+
+ const alive=[];
+ let missed=0;
+ for(let i=0;i<state.targets.length;i++){
+  const t=state.targets[i];
+  t.angle=normalizeAngle(t.angle+t.drift*dt);
+  if(time-t.born>=t.life){
+   missed++;
+  }else{
+   alive.push(t);
+  }
+ }
+ state.targets=alive;
+ if(missed>0){
+  applyDamage(missed*10);
+  if(state.over)return;
+ }
+
+ ctx.clearRect(0,0,innerWidth,innerHeight);
+ if(!state.cameraOk){
+  ctx.fillStyle='#0a0f18';
+  ctx.fillRect(0,0,innerWidth,innerHeight);
+ }
+ for(let i=0;i<state.targets.length;i++){
+  drawTarget(state.targets[i],time);
+ }
+
+ if(state.hitFlash>0){
+  ctx.strokeStyle='rgba(0,255,0,'+state.hitFlash+')';
+  ctx.lineWidth=4;
+  ctx.strokeRect(2,2,innerWidth-4,innerHeight-4);
+  state.hitFlash=Math.max(0,state.hitFlash-dt*5);
+ }
+ if(state.damageFlash>0){
+  ctx.fillStyle='rgba(255,0,0,'+(state.damageFlash*0.35)+')';
+  ctx.fillRect(0,0,innerWidth,innerHeight);
+  state.damageFlash=Math.max(0,state.damageFlash-dt*3);
+ }
+
+ state.raf=requestAnimationFrame(render);
+}
+
+function resume(){
+ if(!state.running||!state.paused||state.over)return;
+ state.paused=false;
+ state.lastFrame=now();
+ $('pauseBtn').textContent='PAUSE';
+ say('LANJUT',700);
+ state.raf=requestAnimationFrame(render);
+}
+
+function pause(){
+ if(!state.running||state.paused||state.over)return;
+ state.paused=true;
+ if(state.raf){cancelAnimationFrame(state.raf);state.raf=0;}
+ $('pauseBtn').textContent='LANJUT';
+ say('GAME PAUSED',0);
+}
+
+function recenter(){
+ state.yaw=0;
+ state.pitch=0;
+ state.lastYaw=null;
+ state.lastPitch=null;
+ say('CENTERED',600);
+}
+
+function fire(){
+ if(!state.running||state.paused||state.over)return;
+ if(state.reloading){say('RELOADING...',600);return;}
+ if(state.ammo<=0){say('PELURU HABIS - RELOAD',900);return;}
+
+ state.ammo--;
+ let hit=-1;
+ let nearest=Infinity;
+ const cx=innerWidth/2;
+ const cy=innerHeight/2;
+
+ for(let i=0;i<state.targets.length;i++){
+  const p=project(state.targets[i]);
+  if(!p.visible)continue;
+  const dist=Math.hypot(p.x-cx,p.y-cy);
+  if(dist<p.size*0.75&&dist<nearest){
+   nearest=dist;
+   hit=i;
+  }
+ }
+
+ if(hit>=0){
+  state.targets.splice(hit,1);
+  state.kills++;
+  const pts=100+state.wave*10;
+  state.score+=pts;
+  state.hitFlash=1;
+  if(state.score>state.hi){
+   state.hi=state.score;
+   writeHi(state.hi);
+  }
+  const newWave=1+Math.floor(state.kills/6);
+  if(newWave>state.wave){
+   state.wave=newWave;
+   state.hp=Math.min(100,state.hp+15);
+   say('WAVE '+state.wave+'! +15 HP',1200);
+  }else{
+   say('+'+pts+' HIT',700);
+  }
+ }else{
+  say('MISS',500);
+ }
+
+ if(!state.targets.length)spawnTarget();
+ updateHUD();
+}
+
+function reload(){
+ if(!state.running||state.paused||state.over||state.reloading)return;
+ if(state.ammo===MAX_AMMO){say('AMMO PENUH',600);return;}
+ state.reloading=true;
+ say('RELOADING...',650);
+ state.reloadTimer=setTimeout(()=>{
+  state.reloadTimer=0;
+  state.reloading=false;
+  state.ammo=MAX_AMMO;
+  updateHUD();
+  say('SIAP TEMBAK',600);
+ },650);
+}
+
+function resetGameData(){
+ state.over=false;
+ state.paused=false;
+ state.score=0;
+ state.hp=100;
+ state.ammo=MAX_AMMO;
+ state.wave=1;
+ state.kills=0;
+ state.yaw=0;
+ state.pitch=0;
+ state.lastYaw=null;
+ state.lastPitch=null;
+ state.targets=[];
+ state.hitFlash=0;
+ state.damageFlash=0;
+ state.reloading=false;
+ if(state.reloadTimer){clearTimeout(state.reloadTimer);state.reloadTimer=0;}
+ state.lastSpawn=now();
+ state.lastFrame=now();
+ $('pauseBtn').textContent='PAUSE';
+ $('gameover').hidden=true;
+}
+
+async function start(){
+ if(state.running||state.starting)return;
+ state.starting=true;
+ const button=$('start').querySelector('button');
+ button.disabled=true;
+
+ try{
+  await enableMotion();
+  await enableCamera();
+  resetGameData();
+  state.running=true;
+  spawnTarget();
+  spawnTarget();
+  $('start').hidden=true;
+  updateHUD();
+  say(state.cameraOk?'MULAI':'MODE SIMULASI',1000);
+  state.raf=requestAnimationFrame(render);
+ }catch(error){
+  cleanup();
+  say(error?.message||'Gagal memulai game.',2000);
+ }finally{
+  state.starting=false;
+  button.disabled=false;
+ }
+}
+
+function restart(){
+ if(!state.over)return;
+ resetGameData();
+ state.running=true;
+ spawnTarget();
+ spawnTarget();
+ updateHUD();
+ say('MULAI LAGI',900);
+ state.raf=requestAnimationFrame(render);
+}
+
+document.addEventListener('click',event=>{
+ const el=event.target.closest('[data-action]');
+ if(!el)return;
+ const action=el.dataset.action;
+ if(action==='start')start();
+ else if(action==='restart')restart();
+ else if(action==='fire')fire();
+ else if(action==='reload')reload();
+ else if(action==='recenter')recenter();
+ else if(action==='pause'){
+  if(state.paused)resume();
+  else pause();
+ }
+});
+
+document.addEventListener('keydown',event=>{
+ if(!state.running||state.over)return;
+ const k=event.key.toLowerCase();
+ if(k===' '){event.preventDefault();fire();}
+ else if(k==='r')reload();
+ else if(k==='p'){if(state.paused)resume();else pause();}
+ else if(k==='c')recenter();
+ else if(k==='arrowleft')state.yaw-=0.08;
+ else if(k==='arrowright')state.yaw+=0.08;
+ else if(k==='arrowup')state.pitch=clamp(state.pitch+0.06,-1.2,1.2);
+ else if(k==='arrowdown')state.pitch=clamp(state.pitch-0.06,-1.2,1.2);
+});
+
+canvas.parentElement.addEventListener('pointerdown',event=>{
+ if(!state.running||state.paused||state.over)return;
+ if(event.target.closest('button'))return;
+ state.dragActive=true;
+ state.dragX=event.clientX;
+ state.dragY=event.clientY;
+});
+
+window.addEventListener('pointermove',event=>{
+ if(!state.dragActive||!state.running||state.paused||state.over)return;
+ const dx=event.clientX-state.dragX;
+ const dy=event.clientY-state.dragY;
+ state.dragX=event.clientX;
+ state.dragY=event.clientY;
+ state.yaw+=dx*0.005;
+ state.pitch=clamp(state.pitch-dy*0.005,-1.2,1.2);
+});
+
+window.addEventListener('pointerup',()=>{state.dragActive=false;});
+window.addEventListener('pointercancel',()=>{state.dragActive=false;});
+window.addEventListener('resize',resize);
+
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&state.running&&!state.paused)pause();
+});
+
+window.addEventListener('pagehide',cleanup);
+
+resize();
+updateHUD();
+</script>
+
+<script src="./script.js"></script></body></html>
